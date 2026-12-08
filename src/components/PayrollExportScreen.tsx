@@ -81,6 +81,8 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
   const [showSubmitPayrollModal, setShowSubmitPayrollModal] = useState<boolean>(false);
   const [isPayrollSubmitted, setIsPayrollSubmitted] = useState<boolean>(false);
 
+  // Report & export display options
+  const [includeZeroDayInterns, setIncludeZeroDayInterns] = useState<boolean>(false);
   // Column display options: Intern ID hidden by default to keep table clean, toggleable for disambiguating duplicate names
   const [showInternId, setShowInternId] = useState<boolean>(false);
   const [timecardModalIntern, setTimecardModalIntern] = useState<{
@@ -183,9 +185,17 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
         rec.accountNumber.includes(q);
       return matchesDept && matchesStatus && matchesSearch;
     });
-  }, [activeRecords, selectedDepartment, selectedStatusFilter, searchQuery]);
+  }, [activeRecords, selectedDepartment, selectedStatusFilter, searchQuery, showArchived, allUsers]);
 
-  // Calculated summary statistics
+  // Report & Export pool: excludes 0-day interns by default unless "Include 0-day interns" is checked
+  const reportRecords = useMemo(() => {
+    if (includeZeroDayInterns) {
+      return filteredRecords;
+    }
+    return filteredRecords.filter((r) => (Number(r.daysWorked) || 0) > 0);
+  }, [filteredRecords, includeZeroDayInterns]);
+
+  // Calculated summary statistics (Payroll Summary table)
   const totalPayrollTHB = useMemo(
     () => filteredRecords.reduce((acc, r) => acc + r.totalAmountTHB, 0),
     [filteredRecords]
@@ -196,13 +206,28 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
     [filteredRecords]
   );
 
+  // Calculated summary statistics for Print Report & CSV Export
+  const reportTotalPayrollTHB = useMemo(
+    () => reportRecords.reduce((acc, r) => acc + r.totalAmountTHB, 0),
+    [reportRecords]
+  );
+
+  const reportTotalDaysWorked = useMemo(
+    () => reportRecords.reduce((acc, r) => acc + r.daysWorked, 0),
+    [reportRecords]
+  );
+
   const approvedCount = useMemo(
     () => filteredRecords.filter((r) => r.status === 'Approved').length,
     [filteredRecords]
   );
 
+  // 0-day interns have nothing to approve and should not count as "Pending" in the "Approve All" counter
   const pendingCount = useMemo(
-    () => filteredRecords.filter((r) => r.status === 'Pending').length,
+    () =>
+      filteredRecords.filter(
+        (r) => r.status === 'Pending' && (Number(r.daysWorked) || 0) > 0
+      ).length,
     [filteredRecords]
   );
 
@@ -217,14 +242,17 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
     setTimeout(() => setToastMessage(null), 2500);
   };
 
-  // Batch approve all pending records
+  // Batch approve all pending records with worked days > 0
   const handleApproveAllPending = () => {
-    activeRecords.forEach((r) => {
-      if (r.status === 'Pending') {
-        onUpdateRecord?.({ ...r, status: 'Approved' });
-      }
+    const pendingPayable = filteredRecords.filter(
+      (r) => r.status === 'Pending' && (Number(r.daysWorked) || 0) > 0
+    );
+    pendingPayable.forEach((r) => {
+      onUpdateRecord?.({ ...r, status: 'Approved' });
     });
-    setToastMessage(`Approved all ${filteredRecords.length} intern timecards for ${selectedMonth}.`);
+    setToastMessage(
+      `Approved ${pendingPayable.length} pending intern timecard${pendingPayable.length === 1 ? '' : 's'} for ${selectedMonth}.`
+    );
     setTimeout(() => setToastMessage(null), 3000);
   };
 
@@ -284,7 +312,7 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
       'Intern ID',
     ];
 
-    const rows = filteredRecords.map((r) => [
+    const rows = reportRecords.map((r) => [
       `"${r.name}"`,
       `"${r.department}"`,
       `"${r.team}"`,
@@ -315,7 +343,7 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
     document.body.removeChild(link);
 
     setShowExportModal(false);
-    setToastMessage(`Exported ${filteredRecords.length} records to CSV successfully.`);
+    setToastMessage(`Exported ${reportRecords.length} records to CSV successfully.`);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
@@ -332,7 +360,7 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
       'Intern ID',
     ];
 
-    const rows = filteredRecords.map((r) => [
+    const rows = reportRecords.map((r) => [
       `"${r.name}"`,
       `"${r.bankName}"`,
       `"${r.accountNumber}"`,
@@ -359,7 +387,7 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
     document.body.removeChild(link);
 
     setShowExportModal(false);
-    setToastMessage(`Generated Bank Direct Transfer batch file (${filteredRecords.length} payees).`);
+    setToastMessage(`Generated Bank Direct Transfer batch file (${reportRecords.length} payees).`);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
@@ -878,7 +906,24 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
               </div>
 
               {/* Right Side Action Buttons */}
-              <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+                <label
+                  className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border cursor-pointer select-none transition-all ${
+                    includeZeroDayInterns
+                      ? 'bg-[#e8edff] text-[#003d9b] border-[#003d9b] ring-1 ring-[#003d9b]'
+                      : 'bg-[#f9f9ff] text-[#585f6a] border-[#c3c6d6] hover:bg-[#f1f3ff]'
+                  }`}
+                  title="Include interns with 0 days worked in Print Payroll Report and Export CSV"
+                >
+                  <input
+                    type="checkbox"
+                    checked={includeZeroDayInterns}
+                    onChange={(e) => setIncludeZeroDayInterns(e.target.checked)}
+                    className="accent-[#003d9b] rounded w-3.5 h-3.5 cursor-pointer"
+                  />
+                  <span>Include 0-day interns</span>
+                </label>
+
                 <button
                   onClick={handleOpenPrintReport}
                   className="bg-white border border-[#c3c6d6] hover:bg-[#dae0ee] text-[#041b3c] font-semibold text-xs px-3 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
@@ -1398,10 +1443,21 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
               </button>
             </div>
 
-            <p className="text-xs text-[#585f6a] mb-4">
-              Export format for <strong>{selectedMonth}</strong> containing{' '}
-              <strong>{filteredRecords.length}</strong> verified intern records.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <p className="text-xs text-[#585f6a]">
+                Export format for <strong>{selectedMonth}</strong> containing{' '}
+                <strong>{reportRecords.length}</strong> verified intern records.
+              </p>
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#041b3c] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeZeroDayInterns}
+                  onChange={(e) => setIncludeZeroDayInterns(e.target.checked)}
+                  className="accent-[#003d9b] rounded w-3.5 h-3.5 cursor-pointer"
+                />
+                <span>Include 0-day interns</span>
+              </label>
+            </div>
 
             <div className="space-y-2.5">
               {/* Standard CSV */}
@@ -1732,11 +1788,11 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
         createPortal(
           <div className="hidden print:block payroll-report-print payroll-print-container p-0 m-0">
             <PrintablePayrollReport
-              records={filteredRecords}
+              records={reportRecords}
               selectedMonth={selectedMonth}
               selectedDepartment={selectedDepartment}
-              totalDaysWorked={totalDaysWorked}
-              totalPayrollTHB={totalPayrollTHB}
+              totalDaysWorked={reportTotalDaysWorked}
+              totalPayrollTHB={reportTotalPayrollTHB}
             />
           </div>,
           document.body
@@ -1746,7 +1802,7 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
       {showPrintReportModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col p-2 sm:p-4 md:p-6 overflow-y-auto print:hidden">
           {/* Top Control Bar in Modal */}
-          <div className="max-w-[1150px] w-full mx-auto bg-[#041b3c] text-white px-5 py-3.5 rounded-t-xl flex items-center justify-between shadow-lg shrink-0">
+          <div className="max-w-[1150px] w-full mx-auto bg-[#041b3c] text-white px-5 py-3.5 rounded-t-xl flex flex-wrap items-center justify-between gap-3 shadow-lg shrink-0">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-[#0052cc] flex items-center justify-center text-white">
                 <span className="material-symbols-outlined text-[19px]">print</span>
@@ -1759,12 +1815,22 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
                   </span>
                 </h3>
                 <p className="text-[11px] text-[#b2c5ff]">
-                  Payroll Internship - {selectedMonth} ({filteredRecords.length} Interns)
+                  Payroll Internship - {selectedMonth} ({reportRecords.length} Interns)
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#e2e8f0] bg-[#0e254a] border border-[#233a60] px-2.5 py-1.5 rounded-lg cursor-pointer select-none hover:bg-[#15315e] transition-colors">
+                <input
+                  type="checkbox"
+                  checked={includeZeroDayInterns}
+                  onChange={(e) => setIncludeZeroDayInterns(e.target.checked)}
+                  className="accent-[#22c55e] rounded w-3.5 h-3.5 cursor-pointer"
+                />
+                <span>Include 0-day interns</span>
+              </label>
+
               <button
                 onClick={() => setShowPrintReportModal(false)}
                 className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-[#b2c5ff] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
@@ -1785,11 +1851,11 @@ export const PayrollExportScreen: React.FC<PayrollExportScreenProps> = ({
           <div className="max-w-[1150px] w-full mx-auto bg-slate-200/90 p-4 sm:p-8 rounded-b-xl shadow-2xl overflow-x-auto flex justify-center border-t border-[#1d3052]">
             <div className="bg-white text-black shadow-xl border border-slate-300 w-full min-w-[960px] max-w-[1080px] p-8 md:p-10 rounded-xs">
               <PrintablePayrollReport
-                records={filteredRecords}
+                records={reportRecords}
                 selectedMonth={selectedMonth}
                 selectedDepartment={selectedDepartment}
-                totalDaysWorked={totalDaysWorked}
-                totalPayrollTHB={totalPayrollTHB}
+                totalDaysWorked={reportTotalDaysWorked}
+                totalPayrollTHB={reportTotalPayrollTHB}
               />
             </div>
           </div>

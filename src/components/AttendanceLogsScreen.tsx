@@ -188,12 +188,31 @@ export const AttendanceLogsScreen: React.FC<AttendanceLogsScreenProps> = ({
     return rev?.status === 'approved';
   };
 
+  const getInternDaysInMonth = (internId: string, month: string = selectedMonth): number => {
+    const normMonth = month.trim().toLowerCase();
+    const matchingLogs = effectiveRecords.filter(
+      (r) => r.internId === internId && (r.monthYear || '').trim().toLowerCase() === normMonth
+    );
+    if (matchingLogs.length > 0) {
+      return new Set(matchingLogs.map((r) => r.date)).size;
+    }
+    const pay = payrollRecords?.find(
+      (p) => p.internId === internId && (p.monthYear || '').trim().toLowerCase() === normMonth
+    );
+    return Number(pay?.daysWorked) || 0;
+  };
+
   const monthApprovalStats = useMemo(() => {
-    const total = internsList.length;
-    const approved = internsList.filter((i) => isInternApproved(i.id, selectedMonth)).length;
-    const pending = total - approved;
+    const relevantInterns = internsList.filter(
+      (i) => getInternDaysInMonth(i.id, selectedMonth) > 0 || isInternApproved(i.id, selectedMonth)
+    );
+    const total = relevantInterns.length;
+    const approved = relevantInterns.filter((i) => isInternApproved(i.id, selectedMonth)).length;
+    const pending = relevantInterns.filter(
+      (i) => getInternDaysInMonth(i.id, selectedMonth) > 0 && !isInternApproved(i.id, selectedMonth)
+    ).length;
     return { total, approved, pending };
-  }, [internsList, payrollRecords, monthlyReviews, selectedMonth]);
+  }, [internsList, effectiveRecords, payrollRecords, monthlyReviews, selectedMonth]);
 
   const handleApproveIntern = async (internId: string, internName: string) => {
     try {
@@ -233,11 +252,15 @@ export const AttendanceLogsScreen: React.FC<AttendanceLogsScreenProps> = ({
     try {
       setIsApprovingId('all');
       const pendingIds = internsList
-        .filter((intern) => !isInternApproved(intern.id, selectedMonth))
+        .filter(
+          (intern) =>
+            getInternDaysInMonth(intern.id, selectedMonth) > 0 &&
+            !isInternApproved(intern.id, selectedMonth)
+        )
         .map((i) => i.id);
       if (pendingIds.length === 0) {
         setToastNotification({
-          message: `All ${internsList.length} interns are already approved for ${selectedMonth}.`,
+          message: `All interns with worked days are already approved for ${selectedMonth}.`,
           type: 'info',
         });
         return;
