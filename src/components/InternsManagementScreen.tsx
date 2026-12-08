@@ -1,13 +1,16 @@
-import React, { useState, useMemo } from 'react';
-import { UserProfile, ScreenView, AttendanceRecord } from '../types';
+import React, { useState, useMemo, useEffect } from 'react';
+import { UserProfile, ScreenView, AttendanceRecord, AttendanceAuditLog } from '../types';
 import { ASSET_IMAGES } from '../data/mockData';
 import {
   createStaffAccount,
   archiveIntern,
   reactivateIntern,
   deleteInternPermanently,
+  subscribeToAttendanceAuditLogs,
 } from '../services/dbService';
 import { InternAttendanceFormModal } from './InternAttendanceFormModal';
+import { EditInternProfileModal } from './EditInternProfileModal';
+import { AttendanceAuditTrailModal } from './AttendanceAuditTrailModal';
 
 interface InternsManagementScreenProps {
   user: UserProfile;
@@ -46,6 +49,19 @@ export const InternsManagementScreen: React.FC<InternsManagementScreenProps> = (
   // Per-Intern Attendance Form Print Modal State
   const [isPrintAttendanceModalOpen, setIsPrintAttendanceModalOpen] = useState<boolean>(false);
   const [printSelectedInternId, setPrintSelectedInternId] = useState<string>('');
+
+  // Admin-only Edit Profile & Audit Trail State
+  const isAdmin = user.role === 'payroll_admin';
+  const [editProfileIntern, setEditProfileIntern] = useState<UserProfile | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AttendanceAuditLog[]>([]);
+  const [isAuditModalOpen, setIsAuditModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const unsub = subscribeToAttendanceAuditLogs((logs) => {
+      setAuditLogs(logs);
+    });
+    return () => unsub();
+  }, []);
 
   // Use only real Firestore attendance records
   const effectiveAttendance = attendanceRecords;
@@ -341,7 +357,24 @@ export const InternsManagementScreen: React.FC<InternsManagementScreenProps> = (
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsAuditModalOpen(true)}
+                className="bg-white border border-[#c3c6d6] text-[#041b3c] hover:bg-[#f1f3ff] hover:border-[#003d9b] px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+                title="View Audit Trail of profile and attendance edits"
+              >
+                <span className="material-symbols-outlined text-[16px] text-[#003d9b]">history_edu</span>
+                <span>Audit Trail</span>
+                {auditLogs.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#e0e8ff] text-[#003d9b]">
+                    {auditLogs.length}
+                  </span>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -733,9 +766,22 @@ export const InternsManagementScreen: React.FC<InternsManagementScreenProps> = (
                           </div>
                         </td>
 
-                        {/* Actions (Archive / Reactivate + Magic Link + Print Form + Delete Permanently) */}
+                        {/* Actions (Edit Profile + Archive / Reactivate + Print Form + Delete Permanently) */}
                         <td className="py-4 px-6 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5 justify-end">
+                            {/* Admin-only Edit Profile */}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => setEditProfileIntern(intern)}
+                                title={`Edit profile & bank details for ${intern.name}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#f1f3ff] text-[#003d9b] hover:bg-[#003d9b] hover:text-white border border-[#c3c6d6] transition-all shadow-xs cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined text-[15px]">edit</span>
+                                <span>Edit Profile</span>
+                              </button>
+                            )}
+
                             {/* Primary Action: Archive or Reactivate */}
                             {!isArchived ? (
                               <button
@@ -1196,6 +1242,29 @@ export const InternsManagementScreen: React.FC<InternsManagementScreenProps> = (
       attendanceRecords={effectiveAttendance}
       allUsers={allUsers}
     />
+
+    {/* Admin-only Edit Intern Profile Modal */}
+    {isAdmin && (
+      <EditInternProfileModal
+        isOpen={Boolean(editProfileIntern)}
+        onClose={() => setEditProfileIntern(null)}
+        intern={editProfileIntern}
+        adminUser={user}
+        onSuccess={(updatedIntern) => {
+          showToast(`Profile for "${updatedIntern.name}" updated and logged in audit trail.`);
+        }}
+      />
+    )}
+
+    {/* Admin Audit Trail Modal */}
+    {isAdmin && (
+      <AttendanceAuditTrailModal
+        isOpen={isAuditModalOpen}
+        onClose={() => setIsAuditModalOpen(false)}
+        auditLogs={auditLogs}
+        interns={interns}
+      />
+    )}
   </>
   );
 };

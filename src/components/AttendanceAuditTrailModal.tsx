@@ -79,13 +79,13 @@ export const AttendanceAuditTrailModal: React.FC<AttendanceAuditTrailModalProps>
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-[17px] font-bold text-[#041b3c]">Attendance Audit Trail</h3>
+                <h3 className="text-[17px] font-bold text-[#041b3c]">Admin Audit Trail</h3>
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#e0e8ff] text-[#003d9b]">
                   {auditLogs.length} Events Logged
                 </span>
               </div>
               <p className="text-[11px] text-[#585f6a]">
-                Immutable record of manual check-in additions, edits, and deletions
+                Immutable record of manual attendance changes and intern profile updates
               </p>
             </div>
           </div>
@@ -219,8 +219,10 @@ export const AttendanceAuditTrailModal: React.FC<AttendanceAuditTrailModalProps>
                       )}
                       {isEdited && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#fffbeb] text-[#92400e] px-2.5 py-0.5 rounded-full border border-[#fde68a]">
-                          <span className="material-symbols-outlined text-[13px]">edit_note</span>
-                          Record Corrected
+                          <span className="material-symbols-outlined text-[13px]">
+                            {log.recordId?.startsWith('profile-') ? 'manage_accounts' : 'edit_note'}
+                          </span>
+                          {log.recordId?.startsWith('profile-') ? 'Profile Updated' : 'Record Corrected'}
                         </span>
                       )}
                       {isDeleted && (

@@ -99,6 +99,12 @@ export function cleanFirestoreData<T extends Record<string, any>>(obj: T): T {
         key === 'notes' ||
         key === 'locationNote' ||
         key === 'accountNumber' ||
+        key === 'bankName' ||
+        key === 'department' ||
+        key === 'team' ||
+        key === 'internshipPeriod' ||
+        key === 'name' ||
+        key === 'initials' ||
         key === 'reason' ||
         key === 'changesSummary'
       ) {
@@ -466,6 +472,245 @@ export async function reactivateIntern(internId: string): Promise<void> {
     console.error('Error reactivating intern in Firestore:', err);
     throw err;
   }
+}
+
+/**
+ * Update an intern's profile details (Payroll Admin only).
+ * Normalizes all editable fields so `undefined` is never written to Firestore,
+ * logs field-level diffs to `attendance_audit_logs`, and syncs related cached records.
+ */
+export async function adminUpdateInternProfile(
+  params: {
+    internId: string;
+    name: string;
+    department: string;
+    team: string;
+    internshipPeriod: string;
+    bankName: string;
+    accountNumber: string;
+    reason?: string;
+  },
+  adminProfile: UserProfile
+): Promise<UserProfile> {
+  if (adminProfile.role !== 'payroll_admin') {
+    throw new Error('Only Payroll Admins can edit intern profiles.');
+  }
+
+  const internId = (params.internId ?? '').trim();
+  if (!internId) {
+    throw new Error('Invalid intern ID.');
+  }
+
+  const cleanName = (params.name ?? '').trim();
+  if (!cleanName) {
+    throw new Error('Full Name is required.');
+  }
+
+  const cleanDepartment = (params.department ?? '').trim();
+  const cleanTeam = (params.team ?? '').trim();
+  const cleanInternshipPeriod = (params.internshipPeriod ?? '').trim();
+  const cleanBankName = (params.bankName ?? '').trim();
+  const cleanAccountNumber = (params.accountNumber ?? '').trim();
+  const cleanReason =
+    (params.reason ?? '').trim() || 'Admin updated intern profile in Interns Directory';
+
+  const initials =
+    cleanName
+      .split(/\s+/)
+      .map((part) => part[0])
+      .filter(Boolean)
+      .join('')
+      .toUpperCase()
+      .slice(0, 2) || 'IN';
+
+  const userRef = doc(db, USERS_COLLECTION, internId);
+  let userSnap;
+  try {
+    userSnap = await getDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `${USERS_COLLECTION}/${internId}`);
+  }
+
+  if (!userSnap || !userSnap.exists()) {
+    throw new Error('Intern profile not found in Firestore.');
+  }
+
+  const existing = userSnap.data() as UserProfile;
+  const nowIso = new Date().toISOString();
+
+  const prevName = (existing.name ?? '').trim();
+  const prevDepartment = (existing.department ?? '').trim();
+  const prevTeam = (existing.team ?? '').trim();
+  const prevInternshipPeriod = (existing.internshipPeriod ?? '').trim();
+  const prevBankName = (existing.bankName ?? '').trim();
+  const prevAccountNumber = (existing.accountNumber ?? '').trim();
+
+  const fieldChanges: { field: string; label: string; before: any; after: any }[] = [];
+  if (prevName !== cleanName) {
+    fieldChanges.push({
+      field: 'name',
+      label: 'Full Name',
+      before: prevName || '—',
+      after: cleanName || '—',
+    });
+  }
+  if (prevDepartment !== cleanDepartment) {
+    fieldChanges.push({
+      field: 'department',
+      label: 'Department',
+      before: prevDepartment || '—',
+      after: cleanDepartment || '—',
+    });
+  }
+  if (prevTeam !== cleanTeam) {
+    fieldChanges.push({
+      field: 'team',
+      label: 'Team',
+      before: prevTeam || '—',
+      after: cleanTeam || '—',
+    });
+  }
+  if (prevInternshipPeriod !== cleanInternshipPeriod) {
+    fieldChanges.push({
+      field: 'internshipPeriod',
+      label: 'Internship Period',
+      before: prevInternshipPeriod || '—',
+      after: cleanInternshipPeriod || '—',
+    });
+  }
+  if (prevBankName !== cleanBankName) {
+    fieldChanges.push({
+      field: 'bankName',
+      label: 'Bank Name',
+      before: prevBankName || '—',
+      after: cleanBankName || '—',
+    });
+  }
+  if (prevAccountNumber !== cleanAccountNumber) {
+    fieldChanges.push({
+      field: 'accountNumber',
+      label: 'Account Number',
+      before: prevAccountNumber || '—',
+      after: cleanAccountNumber || '—',
+    });
+  }
+
+  const updatePayload = cleanFirestoreData({
+    name: cleanName,
+    initials,
+    department: cleanDepartment,
+    team: cleanTeam,
+    internshipPeriod: cleanInternshipPeriod,
+    bankName: cleanBankName,
+    accountNumber: cleanAccountNumber,
+    updatedAt: nowIso,
+  });
+
+  // 1. Update intern user document in Firestore
+  try {
+    await updateDoc(userRef, updatePayload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${USERS_COLLECTION}/${internId}`);
+  }
+
+  // 2. Write immutable audit trail record
+  const changesSummary =
+    fieldChanges.length > 0
+      ? `Updated Intern Profile — ${fieldChanges
+          .map((f) => `${f.label}: "${f.before}" → "${f.after}"`)
+          .join('; ')}`
+      : 'Updated Intern Profile (no field changes)';
+
+  const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const auditEntry: AttendanceAuditLog = cleanFirestoreData({
+    id: auditId,
+    recordId: `profile-${internId}`,
+    internId,
+    internName: cleanName,
+    action: 'edited_by_admin',
+    adminId: adminProfile.id || '',
+    adminName: adminProfile.name || 'Payroll Admin',
+    adminEmail: adminProfile.email || '',
+    timestamp: nowIso,
+    reason: cleanReason,
+    changesSummary,
+    fieldChanges,
+    snapshotBefore: {
+      name: prevName,
+      department: prevDepartment,
+      team: prevTeam,
+      internshipPeriod: prevInternshipPeriod,
+      bankName: prevBankName,
+      accountNumber: prevAccountNumber,
+    },
+    snapshotAfter: {
+      name: cleanName,
+      department: cleanDepartment,
+      team: cleanTeam,
+      internshipPeriod: cleanInternshipPeriod,
+      bankName: cleanBankName,
+      accountNumber: cleanAccountNumber,
+    },
+  });
+
+  try {
+    await setDoc(doc(db, ATTENDANCE_AUDIT_COLLECTION, auditEntry.id), auditEntry);
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.CREATE,
+      `${ATTENDANCE_AUDIT_COLLECTION}/${auditEntry.id}`
+    );
+  }
+
+  // 3. Best-effort sync of cached metadata in monthlyReviews & payroll records
+  try {
+    const revRef = doc(db, REVIEWS_COLLECTION, `rev-${internId}`);
+    const revSnap = await getDoc(revRef);
+    if (revSnap.exists()) {
+      await updateDoc(
+        revRef,
+        cleanFirestoreData({
+          name: cleanName,
+          initials,
+          department: cleanDepartment,
+          updatedAt: nowIso,
+        })
+      );
+    }
+
+    const paySnap = await getDocs(
+      query(collection(db, PAYROLL_COLLECTION), where('internId', '==', internId))
+    );
+    for (const d of paySnap.docs) {
+      await updateDoc(
+        d.ref,
+        cleanFirestoreData({
+          name: cleanName,
+          department: cleanDepartment,
+          team: cleanTeam,
+          internshipPeriod: cleanInternshipPeriod,
+          bankName: cleanBankName,
+          accountNumber: cleanAccountNumber,
+          updatedAt: nowIso,
+        })
+      );
+    }
+  } catch (syncErr) {
+    console.warn('Non-blocking profile metadata sync warning:', syncErr);
+  }
+
+  return {
+    ...existing,
+    name: cleanName,
+    initials,
+    department: cleanDepartment,
+    team: cleanTeam,
+    internshipPeriod: cleanInternshipPeriod,
+    bankName: cleanBankName,
+    accountNumber: cleanAccountNumber,
+    updatedAt: nowIso,
+  };
 }
 
 /**

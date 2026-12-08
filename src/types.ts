@@ -32,8 +32,8 @@ export interface AttendanceAuditLog {
     before: any;
     after: any;
   }[];
-  snapshotBefore?: Partial<AttendanceRecord>;
-  snapshotAfter?: Partial<AttendanceRecord>;
+  snapshotBefore?: Partial<AttendanceRecord> | Partial<UserProfile> | Record<string, any>;
+  snapshotAfter?: Partial<AttendanceRecord> | Partial<UserProfile> | Record<string, any>;
 }
 
 export interface AttendanceAdminEditMeta {
